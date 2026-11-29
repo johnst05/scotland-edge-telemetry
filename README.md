@@ -82,11 +82,3 @@ Each ephemeral runner uploads its SQLite file as a separate artifact retained fo
 ## Production roadmap
 
 Replace the simulator with certified devices publishing MQTT over TLS to AWS IoT Core, with Greengrass for edge filtering. Use EventBridge to refresh regional forecasts and Lambda to join device events to the appropriate interval. Move observations and alert delivery state into PostgreSQL on Amazon RDS, and archive source events in S3 with a defined retention policy. Provide role-based reporting through Power BI or QuickSight. Metered energy, calibration records and a validated reporting method would support a move from operational estimates to formal carbon reporting.
-
-## Demo walkthrough
-
-**For an operations or sustainability director**
-“Take a pump drawing 25 kilowatts. At 100 grams of CO₂ per kilowatt-hour, it would emit about 2.5 kilos of CO₂ over an hour. If the job can move to an hour at 40 grams per kilowatt-hour, the estimate falls to one kilo. Switch to the breach log and you can see when an engineer also had a temperature issue to investigate. The demo uses simulated equipment so we can walk through both decisions.”
-
-**For a lead engineer or architect**
-“I match each sensor timestamp to a Scotland forecast interval, save the inputs and rule thresholds in SQLite, then send one webhook if either threshold is crossed. If the upstream API fails, the thermal check still runs and the missing carbon estimate is visible. The same script can run on a six-hour GitHub schedule. The next step for field deployment would be authenticated device ingestion, durable storage and a retryable alert queue.”
