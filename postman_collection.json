@@ -1,0 +1,91 @@
+{
+  "info": {
+    "name": "Scotland grid forecast",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://api.carbonintensity.org.uk"
+    }
+  ],
+  "item": [
+    {
+      "name": "Forecast covering the current asset timestamp",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const now = Date.now();",
+              "const start = Math.floor(now / 1800000) * 1800000;",
+              "const isoMinute = (millis) => new Date(millis).toISOString().slice(0, 16) + \"Z\";",
+              "pm.variables.set(\"sampleTime\", now);",
+              "pm.variables.set(\"from\", isoMinute(start));",
+              "pm.variables.set(\"to\", isoMinute(start + 1800000));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200 JSON\", () => {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\");",
+              "});",
+              "pm.test(\"Scotland forecast schema\", () => {",
+              "    const period = {",
+              "        type: \"object\", required: [\"from\", \"to\", \"intensity\"],",
+              "        properties: {",
+              "            from: {type: \"string\", pattern: \"^\\\\d{4}-\\\\d{2}-\\\\d{2}T\\\\d{2}:\\\\d{2}(:\\\\d{2})?Z$\"},",
+              "            to: {type: \"string\", pattern: \"^\\\\d{4}-\\\\d{2}-\\\\d{2}T\\\\d{2}:\\\\d{2}(:\\\\d{2})?Z$\"},",
+              "            intensity: {type: \"object\", required: [\"forecast\"],",
+              "                        properties: {forecast: {type: \"number\", minimum: 0}}}",
+              "        }",
+              "    };",
+              "    pm.response.to.have.jsonSchema({",
+              "        type: \"object\", required: [\"data\"], properties: {",
+              "            data: {type: \"object\", required: [\"regionid\", \"data\"], properties: {",
+              "                regionid: {enum: [16]}, data: {type: \"array\", minItems: 1, items: period}",
+              "            }}",
+              "        }",
+              "    });",
+              "});",
+              "pm.test(\"A forecast covers the sample time\", () => {",
+              "    const t = Number(pm.variables.get(\"sampleTime\"));",
+              "    const periods = pm.response.json().data.data;",
+              "    pm.expect(periods.some(p => Date.parse(p.from) <= t && t < Date.parse(p.to))).to.equal(true);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/regional/intensity/{{from}}/{{to}}/regionid/16",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "regional",
+            "intensity",
+            "{{from}}",
+            "{{to}}",
+            "regionid",
+            "16"
+          ]
+        }
+      }
+    }
+  ]
+}
