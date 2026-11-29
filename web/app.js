@@ -201,4 +201,5 @@ el("plot").addEventListener("keydown",e=>{
   e.preventDefault();state.index=Math.max(0,Math.min(state.points.length-1,(state.index??-1)+(e.key==="ArrowRight"?1:-1)));drawChart();
 });
 new ResizeObserver(drawChart).observe(el("plot").parentElement);
+if (new URLSearchParams(location.search).get("dataset") === "demo") el("dataset").value = "demo";
 refresh(true);setInterval(()=>refresh(),60000);
