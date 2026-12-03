@@ -6,7 +6,7 @@ Use this checklist to track release evidence. Link each completed item to a pass
 
 | Area | Evidence required before release | Status |
 | --- | --- | --- |
-| Installation and CI | A clean checkout installs, passes tests, and launches the dashboard using documented commands. | Open |
+| Installation and CI | A clean checkout installs, passes tests, and launches the dashboard using documented commands. | [Windows and Linux CI](.github/workflows/verify.yml) exercises [offline startup over HTTP](test_dashboard.py), including the demo page, assets and all 48 readings after replay. |
 | Ingestion and storage | Invalid or missing forecasts, repeated samples, concurrent requests, and recovery from storage failures have automated coverage. | Open |
 | Alerts | Delivery failures are observable. A tested retry or operator recovery procedure covers interruptions and ambiguous delivery. | Open |
 | Service access | The intended deployment has a supported server, authentication and appropriate permissions for reading and capturing samples. Secrets and operational data stay outside public Git. | Open |

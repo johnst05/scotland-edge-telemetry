@@ -144,5 +144,5 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8501)
     port = parser.parse_args().port
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
-        print(f"Scotland Asset Telemetry is running at http://127.0.0.1:{port}/", flush=True)
+        print(f"Scotland Asset Telemetry is running at http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()
