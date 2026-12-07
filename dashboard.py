@@ -25,8 +25,9 @@ retry_at = 0.0
 
 def readings(demo: bool) -> dict:
     config = Settings.load()
+    snapshots = ROOT / "data/snapshots"
     paths = [ROOT / "data/demo.sqlite3"] if demo else [
-        config.db, *sorted((ROOT / "data/snapshots").rglob("*.sqlite3"))]
+        config.db, *sorted(snapshots.rglob("*.sqlite3"))]
     unique = {}
     unreadable = []
     for path in paths:
@@ -35,10 +36,18 @@ def readings(demo: bool) -> dict:
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
                 db.row_factory = sqlite3.Row
-                for row in db.execute("SELECT * FROM readings"):
-                    unique.setdefault(row["sample_id"], dict(row))
+                rows = db.execute("""
+                    SELECT sample_id, observed_utc, device, source, power_kw, temperature_c,
+                           forecast_from_utc, forecast_to_utc, grid_g_kwh, est_carbon_kg_hr,
+                           temp_limit_c, grid_limit_g_kwh, breaches, grid_status, alert_status
+                    FROM readings
+                """).fetchall()
         except sqlite3.Error:
-            unreadable.append(path.name)
+            unreadable.append(path.relative_to(snapshots).as_posix()
+                              if path.is_relative_to(snapshots) else path.name)
+            continue
+        for row in rows:
+            unique.setdefault(row["sample_id"], dict(row))
     return {"readings": sorted(unique.values(), key=lambda r: (r["observed_utc"], r["sample_id"])),
             "unreadable": unreadable}
 
