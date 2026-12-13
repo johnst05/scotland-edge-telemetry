@@ -174,6 +174,11 @@ el("capture").addEventListener("click",async () => {
   const button=el("capture");button.disabled=true;button.textContent="Capturing…";
   try {
     const response=await fetch("/api/capture",{method:"POST",headers:{"X-Telemetry-Action":"capture"}});
+    if (response.status === 409) {
+      el("notice").hidden = false;
+      el("notice").textContent = "Another capture is in progress. Check the reading log after the next refresh.";
+      return;
+    }
     if(!response.ok) throw Error(response.status);
     const row=await response.json();
     if(!isDemo()) {

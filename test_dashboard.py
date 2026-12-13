@@ -7,13 +7,82 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+from threading import Event, Thread
 from unittest.mock import patch
 from urllib.request import ProxyHandler, build_opener
 
 import dashboard
-from pipeline import SCHEMA
+from pipeline import SCHEMA, Settings
+
+
+class CaptureTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(directory) / "telemetry.sqlite3"
+        config = Settings("test-pump", 75, 100, self.path, "", "slack")
+        self.enterContext(patch.object(Settings, "load", return_value=config))
+        self.forecast = self.enterContext(patch("pipeline.fetch_forecast", return_value=None))
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), dashboard.Handler))
+        self.port = server.server_port
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+    def capture(self):
+        origin = f"http://127.0.0.1:{self.port}"
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=10)) as client:
+            client.request("POST", "/api/capture", headers={
+                "Origin": origin, "X-Telemetry-Action": "capture"})
+            response = client.getresponse()
+            return response.status, response.read()
+
+    def test_overlapping_capture_saves_one_reading(self):
+        started, release = Event(), Event()
+
+        def wait_for_second_request(when):
+            started.set()
+            if not release.wait(timeout=10):
+                raise AssertionError("Capture was never released")
+
+        self.forecast.side_effect = wait_for_second_request
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(self.capture)
+            try:
+                self.assertTrue(started.wait(timeout=10))
+                self.assertEqual(self.capture()[0], 409)
+            finally:
+                release.set()
+            status, body = first.result(timeout=10)
+        self.assertEqual(status, 201)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT sample_id FROM readings").fetchall(),
+                             [(json.loads(body)["sample_id"],)])
+        self.forecast.assert_called_once()
+
+    def test_failed_insert_preserves_history_and_next_capture_succeeds(self):
+        status, before = self.capture()
+        self.assertEqual(status, 201)
+        with closing(sqlite3.connect(self.path)) as db:
+            with db:
+                db.execute("""CREATE TRIGGER reject_insert BEFORE INSERT ON readings
+                              BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END""")
+            self.assertEqual(self.capture()[0], 500)
+            saved_id = json.loads(before)["sample_id"]
+            self.assertEqual(db.execute("SELECT sample_id FROM readings").fetchall(), [(saved_id,)])
+            with db:
+                db.execute("DROP TRIGGER reject_insert")
+            status, after = self.capture()
+            self.assertEqual(status, 201)
+            new_id = json.loads(after)["sample_id"]
+            self.assertNotEqual(saved_id, new_id)
+            self.assertCountEqual(db.execute("SELECT sample_id FROM readings").fetchall(),
+                                  [(saved_id,), (new_id,)])
 
 
 class SnapshotTests(unittest.TestCase):
