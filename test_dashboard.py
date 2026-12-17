@@ -9,8 +9,10 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
@@ -18,6 +20,57 @@ from urllib.request import ProxyHandler, build_opener
 
 import dashboard
 from pipeline import SCHEMA, Settings
+
+
+class GridWindowTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.cache = Path(directory) / "grid-window.json"
+        self.enterContext(patch.object(dashboard, "CACHE", self.cache))
+        self.enterContext(patch.object(dashboard, "retry_at", 0))
+        self.fetch = self.enterContext(patch.object(dashboard, "urlopen"))
+        self.clock = self.enterContext(patch.object(dashboard, "datetime", wraps=datetime))
+        self.clock.now.return_value = datetime(2026, 1, 1, 12, tzinfo=UTC)
+        self.timer = self.enterContext(patch.object(dashboard, "monotonic", return_value=100))
+
+    def upstream(self, start):
+        period = {"from": start, "intensity": {"forecast": 0}}
+        response = {"data": {"regionid": 16, "data": [period]}}
+        return BytesIO(json.dumps(response).encode())
+
+    def test_cached_forecast_during_outage_and_recovery(self):
+        self.fetch.side_effect = [self.upstream("2026-01-01T12:00Z"), TimeoutError(),
+                                  self.upstream("2026-01-01T12:30Z")]
+        fresh = dashboard.grid_window()
+        self.assertEqual(fresh["status"], "available")
+        self.assertEqual(dashboard.grid_window()["status"], "available")
+        self.fetch.assert_called_once()
+        self.clock.now.return_value = datetime(2026, 1, 1, 12, 30, tzinfo=UTC)
+        for _ in range(2):
+            cached = dashboard.grid_window()
+            self.assertEqual(cached["status"], "cached")
+            self.assertEqual(cached["fetched"], fresh["fetched"])
+            self.assertEqual(cached["points"], [["2026-01-01T12:00:00Z", 0.0]])
+        self.assertEqual(self.fetch.call_count, 2)
+        self.timer.return_value += 61
+        recovered = dashboard.grid_window()
+        self.assertEqual(recovered["status"], "available")
+        self.assertEqual(recovered["fetched"], "2026-01-01T12:30:00Z")
+        self.assertEqual(recovered["points"], [("2026-01-01T12:30:00Z", 0.0)])
+
+    def test_unusable_cache_is_never_reported_as_current(self):
+        self.fetch.side_effect = TimeoutError()
+        for saved in ("null", "[]", "{", '{"end":"2026-01-01T12:30:00Z"}'):
+            with self.subTest(saved=saved):
+                self.cache.write_text(saved, encoding="utf-8")
+                self.assertEqual(dashboard.grid_window(), {"status": "unavailable"})
+
+    def test_valid_forecast_survives_cache_write_failure(self):
+        self.fetch.return_value = self.upstream("2026-01-01T12:00Z")
+        with patch.object(Path, "replace", side_effect=PermissionError()):
+            fresh = dashboard.grid_window()
+        self.assertEqual(fresh["status"], "available")
+        self.assertEqual(fresh["points"], [("2026-01-01T12:00:00Z", 0.0)])
 
 
 class CaptureTests(unittest.TestCase):

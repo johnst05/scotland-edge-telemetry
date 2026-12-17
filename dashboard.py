@@ -52,16 +52,31 @@ def readings(demo: bool) -> dict:
             "unreadable": unreadable}
 
 
+def read_grid_cache() -> dict:
+    try:
+        saved = json.loads(CACHE.read_text(encoding="utf-8"))
+        start, end, fetched = (datetime.fromisoformat(saved[key]) for key in ("start", "end", "fetched"))
+        if fetched.tzinfo is None or end - start != timedelta(days=1) or not saved["points"]:
+            return {}
+        previous = None
+        for stamp, value in saved["points"]:
+            when = datetime.fromisoformat(stamp)
+            if (when.tzinfo is None or not start <= when < end or number(value) < 0
+                    or (previous is not None and when <= previous)):
+                return {}
+            previous = when
+        return saved
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        return {}
+
+
 def grid_window() -> dict:
     global retry_at
     with grid_lock:
         now = datetime.now(UTC)
         end = half_hour(now) + timedelta(minutes=30)
         start = end - timedelta(days=1)
-        try:
-            saved = json.loads(CACHE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            saved = {}
+        saved = read_grid_cache()
         if saved.get("end") == utc_text(end):
             return {**saved, "status": "available"}
         if monotonic() >= retry_at:
@@ -82,13 +97,18 @@ def grid_window() -> dict:
                     raise ValueError("Empty grid window")
                 result = {"start": utc_text(start), "end": utc_text(end), "fetched": utc_text(now),
                           "points": sorted(periods.items())}
-                CACHE.parent.mkdir(parents=True, exist_ok=True)
-                temp = CACHE.with_suffix(".tmp")
-                temp.write_text(json.dumps(result), encoding="utf-8")
-                temp.replace(CACHE)
-                return {**result, "status": "available"}
             except NETWORK_ERRORS + (TypeError, KeyError, ValueError):
                 retry_at = monotonic() + 60
+            else:
+                try:
+                    CACHE.parent.mkdir(parents=True, exist_ok=True)
+                    temp = CACHE.with_suffix(".tmp")
+                    temp.write_text(json.dumps(result), encoding="utf-8")
+                    temp.replace(CACHE)
+                except OSError:
+                    # A local cache failure does not invalidate the upstream response.
+                    pass
+                return {**result, "status": "available"}
         return {**saved, "status": "cached" if saved else "unavailable"}
 
 

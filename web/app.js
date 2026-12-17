@@ -65,7 +65,9 @@ function renderChart() {
   el("charttitle").textContent = grid ? "Regional grid intensity" : "Asset emissions rate";
   const days = points.length ? new Date(points[0][0]).toLocaleDateString("en-GB",{timeZone:"UTC",day:"numeric",month:"short"}) +
     " – " + new Date(points.at(-1)[0]).toLocaleDateString("en-GB",{timeZone:"UTC",day:"numeric",month:"short"}) : "";
-  el("chartsource").textContent = (regional ? "Scotland · trailing 24 hours" : isDemo() ? "Offline scenario" : "Recorded asset samples") +
+  const cached = regional && state.grid.status === "cached";
+  const regionLabel = cached ? "Scotland · last retrieved " + stamp(state.grid.fetched) + " UTC" : "Scotland · trailing 24 hours";
+  el("chartsource").textContent = (regional ? regionLabel : isDemo() ? "Offline scenario" : "Recorded asset samples") +
     (days ? "  /  " + days : "");
   el("chartunit").textContent = grid ? "g CO₂/kWh" : "kg CO₂/h";
   el("legend").textContent = regional ? "NESO regional forecast" : grid ? "Simulated grid forecast" : "Estimated asset rate";
