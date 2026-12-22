@@ -1,10 +1,13 @@
+import io
+import json
 import sqlite3
 import unittest
+from contextlib import redirect_stderr
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from pipeline import SCHEMA, Settings, parse_forecast, record
+from pipeline import NoRegionalForecast, SCHEMA, Settings, capture_reading, parse_forecast, record
 
 
 class TelemetryTests(unittest.TestCase):
@@ -47,6 +50,30 @@ class TelemetryTests(unittest.TestCase):
         row = self.sample(zero, temp=74.9)
         self.assertEqual(row["est_carbon_kg_hr"], 0)
         self.assertEqual(row["alert_status"], "unneeded")
+
+    def test_empty_regional_response_keeps_sensor_reading_and_reports_missing_coverage(self):
+        payload = {"data": {"data": []}}
+        with self.assertRaises(NoRegionalForecast):
+            parse_forecast(payload, self.when)
+        log = io.StringIO()
+        with (
+            patch("pipeline.fetch_forecast", side_effect=lambda when: parse_forecast(payload, when)),
+            patch("pipeline.simulate_sensor", return_value={"power_kw": 25, "temperature_c": 75}),
+            patch("pipeline.send_alert") as send,
+            patch.dict("os.environ", GITHUB_ACTIONS="true"),
+            redirect_stderr(log),
+        ):
+            row = capture_reading(self.db, self.config, "outage-sample")
+        event, annotation = log.getvalue().splitlines()
+        diagnostic = json.loads(event)
+        self.assertEqual(diagnostic["error"], "NoRegionalForecast")
+        self.assertEqual(diagnostic["observed_utc"], row["observed_utc"])
+        self.assertIn(diagnostic["reason"], annotation)
+        self.assertTrue(annotation.startswith("::error "))
+        self.assertEqual(row["breaches"], "Thermal")
+        send.assert_called_once()
+        self.assertEqual(self.db.execute("SELECT grid_status, est_carbon_kg_hr FROM readings").fetchone(),
+                         ("unavailable", None))
 
     @patch("pipeline.send_alert", side_effect=TimeoutError)
     def test_missing_forecast_preserves_thermal_breach_and_delivery_failure(self, send):

@@ -68,8 +68,14 @@ class Forecast:
     intensity: float
 
 
+class NoRegionalForecast(ValueError):
+    """The provider returned no forecast for the requested sample time."""
+
+
 def parse_forecast(payload: dict, when: datetime) -> Forecast:
     region = payload["data"]
+    if isinstance(region, dict) and region.get("data") == []:
+        raise NoRegionalForecast("No regional forecast intervals returned")
     if region["regionid"] != 16:
         raise ValueError("Expected the Scotland aggregate")
     for period in region["data"]:
@@ -80,7 +86,7 @@ def parse_forecast(payload: dict, when: datetime) -> Forecast:
             if intensity < 0:
                 raise ValueError("Negative grid intensity")
             return Forecast(utc_text(start), utc_text(end), intensity)
-    raise ValueError("No forecast covers this reading")
+    raise NoRegionalForecast("No forecast covers this reading")
 
 
 def fetch_forecast(when: datetime) -> Forecast:
@@ -176,8 +182,18 @@ def capture_reading(db: sqlite3.Connection, config: Settings, sample_id: str) ->
     try:
         forecast = fetch_forecast(when)
     except NETWORK_ERRORS + (KeyError, TypeError, ValueError) as error:
-        print(json.dumps({"event": "forecast_unavailable", "error": type(error).__name__}),
-              file=sys.stderr)
+        if isinstance(error, NoRegionalForecast):
+            reason = "NESO returned no Scotland forecast covering this reading"
+        elif isinstance(error, NETWORK_ERRORS):
+            reason = "The request to the NESO regional API failed"
+        else:
+            reason = "The NESO response did not contain a valid Scotland forecast"
+        observed = utc_text(when)
+        print(json.dumps({"event": "forecast_unavailable", "error": type(error).__name__,
+                          "observed_utc": observed, "reason": reason}), file=sys.stderr)
+        if os.getenv("GITHUB_ACTIONS") == "true":
+            print(f"::error title=Scotland grid forecast unavailable::{reason} at {observed}.",
+                  file=sys.stderr)
         forecast = None
     return record(db, config, sample_id, when, sensor, forecast)
 
