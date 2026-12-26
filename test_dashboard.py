@@ -199,8 +199,11 @@ class DashboardStartupTests(unittest.TestCase):
                     base = banner.split()[-1]
                     local = build_opener(ProxyHandler({}))
                     for route, marker in (("?dataset=demo", b"Operations overview"),
-                                          ("app.js", b"/api/demo"), ("app.css", b".metrics")):
+                                          ("app.js", b"/api/demo"), ("app.css", b".metrics"),
+                                          ("asset-condition.mjs", b"export function assetCondition")):
                         with local.open(base + route, timeout=5) as response:
+                            if route.endswith((".js", ".mjs")):
+                                self.assertEqual(response.headers.get_content_type(), "text/javascript")
                             self.assertIn(marker, response.read())
                     with local.open(base + "api/demo", timeout=5) as response:
                         payload = json.load(response)

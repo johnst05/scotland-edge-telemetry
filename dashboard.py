@@ -17,7 +17,8 @@ from pipeline import API, NETWORK_ERRORS, ROOT, SCHEMA, Settings, capture_readin
 
 WEB = ROOT / "web"
 CACHE = ROOT / "data/grid-window.json"
-ASSETS = {"/": "index.html", "/app.js": "app.js", "/app.css": "app.css"}
+ASSETS = {"/": "index.html", "/app.js": "app.js", "/app.css": "app.css",
+          "/asset-condition.mjs": "asset-condition.mjs"}
 grid_lock = Lock()
 capture_lock = Lock()
 retry_at = 0.0
@@ -151,7 +152,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in ASSETS:
             file = WEB / ASSETS[path]
             body = file.read_bytes()
-            content_type = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+            if file.suffix in (".js", ".mjs"):
+                content_type = "text/javascript"
+            else:
+                content_type = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         elif path in ("/api/operational", "/api/demo", "/api/grid"):
             data = grid_window() if path == "/api/grid" else readings(path == "/api/demo")
             body = json.dumps(data).encode()

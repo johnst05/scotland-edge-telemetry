@@ -1,12 +1,13 @@
-"use strict";
+import {assetCondition} from "./asset-condition.mjs";
 const el = id => document.getElementById(id);
 const state = {rows: [], grid: {}, unreadable: [], points: [], index: null, version: 0};
 const isDemo = () => el("dataset").value === "demo";
 const assetRows = () => state.rows.filter(r => r.device === el("asset").value);
 const fmt = (n, digits = 1) => n == null ? "—" : Number(n).toFixed(digits);
 const time = iso => iso.slice(11, 16);
-const stamp = iso => new Intl.DateTimeFormat("en-GB", {timeZone:"UTC", day:"2-digit", month:"short",
-  year:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false}).format(new Date(iso));
+const utcFormatter = new Intl.DateTimeFormat("en-GB", {timeZone:"UTC", day:"2-digit", month:"short",
+  year:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false});
+const stamp = iso => Number.isFinite(Date.parse(iso)) ? utcFormatter.format(new Date(iso)) : "Unknown time";
 const node = (tag, text, cls) => {
   const n = document.createElement(tag); n.textContent = text; if (cls) n.className = cls; return n;
 };
@@ -30,11 +31,9 @@ function renderOverview() {
     metric("Emissions rate", fmt(last?.est_carbon_kg_hr, 3), "kg CO₂/h", "Load × grid intensity ÷ 1,000")
   );
   el("conditionAsset").textContent = last ? last.device + "  /  " + time(last.observed_utc) + " UTC" : "No recorded asset";
-  const condition = !last ? "Awaiting a reading" : last.breaches ? last.breaches + " breach" :
-    last.grid_status === "available" ? "Within limits" : "Grid unavailable";
-  el("condition").textContent = condition;
-  el("condition").closest("section").dataset.state = !last ? "" : last.breaches ? "breach" :
-    last.grid_status === "available" ? "ok" : "";
+  const condition = assetCondition(last, isDemo());
+  el("condition").textContent = condition.label;
+  el("condition").closest("section").dataset.state = condition.state;
   const notes = [];
   if (last) {
     if (last.temperature_c >= last.temp_limit_c)
@@ -169,7 +168,7 @@ async function refresh(reset=false) {
       if(state.grid.status==="unavailable"){el("notice").hidden=false;el("notice").textContent="Regional forecast history is unavailable. Stored asset readings are shown below.";}
     }
   } catch {
-    if(version===state.version){el("notice").hidden=false;el("notice").textContent="Could not refresh the local dashboard. Check that the server is running.";}
+    if(version===state.version){renderOverview();el("notice").hidden=false;el("notice").textContent="Could not refresh the local dashboard. Check that the server is running.";}
   }
 }
 el("capture").addEventListener("click",async () => {
