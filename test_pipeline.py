@@ -1,13 +1,14 @@
 import io
 import json
 import sqlite3
+import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from pipeline import NoRegionalForecast, SCHEMA, Settings, capture_reading, parse_forecast, record
+from pipeline import NoRegionalForecast, SCHEMA, Settings, capture_reading, main, parse_forecast, record
 
 
 class TelemetryTests(unittest.TestCase):
@@ -50,6 +51,45 @@ class TelemetryTests(unittest.TestCase):
         row = self.sample(zero, temp=74.9)
         self.assertEqual(row["est_carbon_kg_hr"], 0)
         self.assertEqual(row["alert_status"], "unneeded")
+
+    def test_inspection_and_replay_after_delivery_status_write_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "outage snapshot.sqlite3"
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(SCHEMA)
+                db.execute("""CREATE TRIGGER interrupt_status BEFORE UPDATE OF alert_status ON readings
+                              BEGIN SELECT RAISE(ABORT, 'simulated status write failure'); END""")
+                with patch("pipeline.send_alert") as send, self.assertRaises(sqlite3.IntegrityError):
+                    record(db, self.config, "one", self.when, {"power_kw": 25, "temperature_c": 75},
+                           self.forecast(self.period))
+                send.assert_called_once()
+            output = io.StringIO()
+            with (
+                patch("sys.argv", ["pipeline.py", "--inspect-reading", str(path), "one"]),
+                redirect_stdout(output),
+                patch("pipeline.Settings.load", side_effect=AssertionError("Unexpected config access")),
+            ):
+                self.assertEqual(main(), 0)
+            original = json.loads(output.getvalue())
+            self.assertEqual(original["alert_status"], "pending")
+            self.assertEqual(original["est_carbon_kg_hr"], 2.5)
+            with (
+                closing(sqlite3.connect(path)) as db,
+                patch("pipeline.simulate_sensor") as sensor,
+                patch("pipeline.fetch_forecast") as fetch,
+                patch("pipeline.send_alert") as resend,
+            ):
+                self.assertEqual(capture_reading(db, self.config, "one"), original)
+                sensor.assert_not_called()
+                fetch.assert_not_called()
+                resend.assert_not_called()
+
+    def test_inspecting_missing_database_does_not_create_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "missing.sqlite3"
+            with patch("sys.argv", ["pipeline.py", "--inspect-reading", str(path), "one"]), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(), 1)
+            self.assertFalse(path.exists())
 
     def test_empty_regional_response_keeps_sensor_reading_and_reports_missing_coverage(self):
         payload = {"data": {"data": []}}

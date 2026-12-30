@@ -133,6 +133,14 @@ def send_alert(config: Settings, row: dict) -> None:
         pass
 
 
+def saved_reading(db: sqlite3.Connection, sample_id: str) -> dict | None:
+    result = db.execute("SELECT * FROM readings WHERE sample_id=?", (sample_id,))
+    values = result.fetchone()
+    if values is None:
+        return None
+    return dict(zip((column[0] for column in result.description), values))
+
+
 def record(db: sqlite3.Connection, config: Settings, sample_id: str, when: datetime,
            sensor: dict, forecast: Forecast | None, *, demo: bool = False) -> dict:
     power = number(sensor["power_kw"])
@@ -162,8 +170,10 @@ def record(db: sqlite3.Connection, config: Settings, sample_id: str, when: datet
         result = db.execute(f"INSERT INTO readings ({columns}) VALUES ({placeholders}) "
                             "ON CONFLICT(sample_id) DO NOTHING", row)
     if result.rowcount == 0:
-        saved = db.execute("SELECT * FROM readings WHERE sample_id=?", (sample_id,))
-        return dict(zip([column[0] for column in saved.description], saved.fetchone()))
+        saved = saved_reading(db, sample_id)
+        if saved is None:
+            raise sqlite3.DatabaseError("Conflicting reading disappeared")
+        return saved
     if status == "pending":
         try:
             send_alert(config, row)
@@ -177,6 +187,9 @@ def record(db: sqlite3.Connection, config: Settings, sample_id: str, when: datet
 
 
 def capture_reading(db: sqlite3.Connection, config: Settings, sample_id: str) -> dict:
+    saved = saved_reading(db, sample_id)
+    if saved is not None:
+        return saved
     when = datetime.now(UTC)
     sensor = simulate_sensor(random.Random())
     try:
@@ -200,8 +213,25 @@ def capture_reading(db: sqlite3.Connection, config: Settings, sample_id: str) ->
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--demo", action="store_true", help="Seed a separate offline dashboard dataset")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--demo", action="store_true", help="Seed a separate offline dashboard dataset")
+    mode.add_argument("--inspect-reading", nargs=2, metavar=("DATABASE", "SAMPLE_ID"),
+                      help="Read one saved observation and its alert status offline")
     args = parser.parse_args()
+    if args.inspect_reading:
+        filename, sample_id = args.inspect_reading
+        try:
+            uri = Path(filename).resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                row = saved_reading(db, sample_id)
+        except (OSError, sqlite3.Error) as error:
+            print(f"Could not inspect the telemetry database: {error}", file=sys.stderr)
+            return 1
+        if row is None:
+            print("No reading with that sample ID", file=sys.stderr)
+            return 1
+        print(json.dumps(row))
+        return 0
     config = Settings.load()
     path = ROOT / "data/demo.sqlite3" if args.demo else config.db
     if not args.demo and path.resolve() == (ROOT / "data/demo.sqlite3").resolve():
